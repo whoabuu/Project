@@ -364,6 +364,8 @@ model Resume {
   status ResumeStatus @default(UPLOADED)
 
   atsScore Float?
+  analysisData Json?
+  scoringVersion String?
 
   uploadedAt DateTime  @default(now())
   analyzedAt DateTime?

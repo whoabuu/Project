@@ -1591,61 +1591,198 @@ export function SocialStep({
 export function ResumeStep({
   resume,
   onUpload,
+  onAnalyze,
+  analysis,
+  analyzing,
+  jobDescription,
+  onJobDescriptionChange,
+  analysisError,
 }: {
-  resume:
-    | {
-        fileUrl: string;
-        fileName: string;
-      }
-    | null;
-
-  onUpload: (
-    file: File
-  ) => void;
+  resume: { fileUrl: string; fileName: string } | null;
+  onUpload: (file: File) => void;
+  onAnalyze: () => void;
+  analysis: {
+    score: number;
+    breakdown?: Record<string, number>;
+    warnings?: string[];
+    recommendations?: string[];
+    jdMatch?: {
+      score: number;
+      matchedSkills: string[];
+      missingSkills: string[];
+      requirementsDetected: number;
+      warning?: string | null;
+    } | null;
+  } | null;
+  analyzing: boolean;
+  jobDescription: string;
+  onJobDescriptionChange: (value: string) => void;
+  analysisError?: string | null;
 }) {
   return (
     <div className="space-y-6">
       <Section
-        title="Resume"
-        description="Upload your latest PDF resume."
+        title="Resume & ATS Analysis"
+        description="Upload a PDF resume to receive a general ATS readiness score. Add a job description for a separate job-specific match score."
       />
 
-      <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-6 py-14 text-center transition hover:border-indigo-400 hover:bg-indigo-50/40">
-        <div className="text-4xl">
-          📄
-        </div>
-
-        <div className="mt-3 font-semibold text-slate-900">
-          {resume
-            ? resume.fileName
-            : "Choose your resume"}
-        </div>
-
-        <p className="mt-1 text-sm text-slate-500">
-          PDF only · Maximum 5 MB
+      <div className="rounded-2xl border-2 border-dashed border-indigo-300 bg-indigo-50/50 p-6 text-center">
+        <div className="text-4xl" aria-hidden="true">📄</div>
+        <h3 className="mt-3 font-semibold text-slate-900">
+          {resume ? "Resume selected" : "Upload your resume"}
+        </h3>
+        <p className="mt-1 break-all text-sm text-slate-600">
+          {resume ? resume.fileName : "Choose a PDF file from your computer"}
         </p>
+        <p className="mt-2 text-xs text-slate-500">PDF only · Maximum size 5 MB</p>
 
         <input
+          id="resume-file-input"
           type="file"
           accept="application/pdf,.pdf"
-          className="hidden"
+          className="sr-only"
+          aria-label="Choose PDF resume"
           onChange={(event) => {
-            const file =
-              event.target.files?.[0];
-
-            if (file) {
-              onUpload(file);
-            }
+            const file = event.currentTarget.files?.[0];
+            // Reset the input so the same file can be selected again after an error.
+            event.currentTarget.value = "";
+            if (file) onUpload(file);
           }}
         />
-      </label>
 
-      {resume && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-          Resume selected:{" "}
-          <strong>
-            {resume.fileName}
-          </strong>
+        <label
+          htmlFor="resume-file-input"
+          className="mt-4 inline-block cursor-pointer rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700"
+        >
+          {resume ? "Replace Resume" : "Choose PDF Resume"}
+        </label>
+
+        {resume && (
+          <p className="mt-3 text-sm font-medium text-emerald-700">
+            ✓ PDF selected and ready for analysis
+          </p>
+        )}
+      </div>
+
+      <div className="space-y-2">
+        <label htmlFor="resume-job-description" className="block text-sm font-semibold text-slate-800">
+          Job Description <span className="ml-1 font-normal text-slate-500">(Optional)</span>
+        </label>
+        <textarea
+          id="resume-job-description"
+          value={jobDescription}
+          onChange={(event) => onJobDescriptionChange(event.target.value)}
+          placeholder={"Paste the complete job description here...\n\nExample: We are looking for a software engineer with Java, React, SQL, REST APIs, Git and problem-solving skills."}
+          rows={8}
+          maxLength={30000}
+          className="w-full resize-y rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+        />
+        <div className="flex justify-between gap-3 text-xs text-slate-500">
+          <span>Add a job description to see matched and missing skills.</span>
+          <span className="shrink-0">{jobDescription.length}/30000</span>
+        </div>
+      </div>
+
+      {analysisError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <p className="font-semibold">Resume analysis failed</p>
+          <p className="mt-1 break-words">{analysisError}</p>
+          <p className="mt-2">Check that your file is a readable PDF, then try again.</p>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={onAnalyze}
+        disabled={!resume || analyzing}
+        className="w-full rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+      >
+        {analyzing ? "Analyzing resume..." : analysis ? "Analyze Again" : "Save & Analyze ATS Score"}
+      </button>
+
+      {!analysis && !analysisError && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h3 className="font-semibold text-slate-900">Your ATS feedback will appear here</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Select a PDF and click Save & Analyze ATS Score. Your score, score breakdown, warnings and recommendations will appear here. A job description also enables a separate job-match result.
+          </p>
+        </div>
+      )}
+
+      {analysis && (
+        <div className="space-y-5 rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h3 className="font-bold text-indigo-950">General ATS Readiness</h3>
+              <p className="text-xs text-slate-600">Rule-based analysis of your resume</p>
+            </div>
+            <span className="shrink-0 text-3xl font-bold text-indigo-700">{Math.round(analysis.score)}/100</span>
+          </div>
+
+          <div className="h-2 overflow-hidden rounded-full bg-indigo-100">
+            <div className="h-full rounded-full bg-indigo-600" style={{ width: `${Math.max(0, Math.min(100, analysis.score))}%` }} />
+          </div>
+
+          {!!analysis.breakdown && Object.keys(analysis.breakdown).length > 0 && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {Object.entries(analysis.breakdown).map(([key, value]) => (
+                <div key={key} className="rounded-xl bg-white p-3">
+                  <p className="text-xs capitalize text-slate-500">{key.replace(/([A-Z])/g, " $1")}</p>
+                  <p className="mt-1 font-bold text-slate-900">{value}/100</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="rounded-xl bg-white p-4">
+            <h4 className="font-semibold text-slate-900">ATS Feedback & Warnings</h4>
+            {analysis.warnings?.length ? (
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-800">
+                {analysis.warnings.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-slate-600">No additional warnings were returned by the analysis.</p>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-white p-4">
+            <h4 className="font-semibold text-slate-900">Recommended Improvements</h4>
+            {analysis.recommendations?.length ? (
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                {analysis.recommendations.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-slate-600">No recommendations were returned. Review your skills, projects and experience sections.</p>
+            )}
+          </div>
+
+          {analysis.jdMatch && (
+            <div className="space-y-3 rounded-xl border border-sky-200 bg-white p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h4 className="font-bold text-slate-900">Job Description Match</h4>
+                  <p className="text-xs text-slate-500">Based on recognized skill overlap</p>
+                </div>
+                {analysis.jdMatch.requirementsDetected > 0 && <span className="text-2xl font-bold text-sky-700">{Math.round(analysis.jdMatch.score)}%</span>}
+              </div>
+              {analysis.jdMatch.warning && <p className="text-sm text-amber-800">{analysis.jdMatch.warning}</p>}
+              {analysis.jdMatch.requirementsDetected === 0 && <p className="text-sm text-slate-600">No recognizable skills were detected in the job description. Try pasting the full description.</p>}
+              {!!analysis.jdMatch.matchedSkills.length && (
+                <div>
+                  <p className="text-sm font-semibold text-emerald-800">Matched Skills</p>
+                  <p className="mt-1 text-sm text-slate-700">{analysis.jdMatch.matchedSkills.join(", ")}</p>
+                </div>
+              )}
+              {!!analysis.jdMatch.missingSkills.length && (
+                <div>
+                  <p className="text-sm font-semibold text-amber-800">Missing Skills</p>
+                  <p className="mt-1 text-sm text-slate-700">{analysis.jdMatch.missingSkills.join(", ")}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          <p className="text-xs text-slate-600">This is TalentBridge's heuristic score, not a guarantee that an employer's ATS will accept your resume. Scanned PDFs may require OCR, which is not currently enabled.</p>
         </div>
       )}
     </div>

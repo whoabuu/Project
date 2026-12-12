@@ -276,6 +276,17 @@ export async function saveResume(
   return response.data;
 }
 
+
+export async function analyzeResume(jobDescription = "") {
+  const response = await api.post("/students/profile/resume/analyze", { jobDescription });
+  return response.data;
+}
+
+export async function getResumeAnalysis() {
+  const response = await api.get("/students/profile/resume/analysis");
+  return response.data;
+}
+
 export async function savePreferences(
   data: PlacementPreferenceData
 ) {

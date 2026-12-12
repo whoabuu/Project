@@ -22,7 +22,7 @@ export interface TPOStudentDetails extends TPOStudent {
   certifications: Array<{ name: string; issuingOrg: string | null; credentialId: string | null; credentialUrl: string | null }>;
   achievements: Array<{ title: string; description: string | null }>;
   socialLinks: Array<{ platform: string; url: string }>;
-  resumes: Array<{ fileName: string | null; status: string; uploadedAt: string; fileUrl: string }>;
+  resumes: Array<{ fileName: string | null; status: string; uploadedAt: string; fileUrl: string; atsScore: number | null; analyzedAt?: string | null }>;
   preferences: { preferredRoles?: string[]; preferredLocations?: string[]; expectedSalaryMin?: number | null; expectedSalaryMax?: number | null; willingToRelocate?: boolean; preferredWorkMode?: string | null } | null;
 }
 

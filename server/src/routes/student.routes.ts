@@ -5,6 +5,7 @@ import {
 } from "express";
 
 import { prisma } from "../lib/prisma";
+import { analyzeResumeText, extractPdfText, matchResumeToJob } from "../services/resume-ats.service";
 
 import {
   requireAuth,
@@ -1772,23 +1773,7 @@ router.put(
         return;
       }
 
-      const status =
-        typeof req.body?.status ===
-          "string" &&
-        [
-          "UPLOADED",
-          "ANALYZING",
-          "ANALYZED",
-          "FAILED",
-        ].includes(
-          req.body.status
-        )
-          ? (req.body.status as
-              | "UPLOADED"
-              | "ANALYZING"
-              | "ANALYZED"
-              | "FAILED")
-          : "UPLOADED";
+      const status = "UPLOADED" as const;
 
       const resume =
         await prisma.resume.create(
@@ -1805,19 +1790,6 @@ router.put(
 
               status,
 
-              atsScore:
-                asOptionalNumber(
-                  req.body?.atsScore
-                ),
-
-              analyzedAt:
-                status ===
-                "ANALYZED"
-                  ? asOptionalDate(
-                      req.body?.analyzedAt
-                    ) ??
-                    new Date()
-                  : undefined,
             },
           }
         );
@@ -1848,6 +1820,91 @@ router.put(
     }
   }
 );
+
+/* =========================================================
+   RESUME ATS ANALYSIS
+   ========================================================= */
+
+router.post("/profile/resume/analyze", async (req: Request, res: Response) => {
+  try {
+    const studentId = await getStudentId(req.user!.id);
+    if (!studentId) {
+      res.status(404).json({ message: "Student profile not found" });
+      return;
+    }
+
+    const resume = await prisma.resume.findFirst({
+      where: { studentId },
+      orderBy: { uploadedAt: "desc" },
+    });
+    if (!resume) {
+      res.status(404).json({ message: "Upload and save a PDF resume before analysis." });
+      return;
+    }
+
+    await prisma.resume.update({ where: { id: resume.id }, data: { status: "ANALYZING" } });
+    try {
+      const extractedText = await extractPdfText(resume.fileUrl);
+      const analysis = analyzeResumeText(extractedText);
+      const jobDescription = typeof req.body?.jobDescription === "string"
+        ? req.body.jobDescription.trim().slice(0, 30000)
+        : "";
+      const jdMatch = jobDescription
+        ? matchResumeToJob(extractedText, jobDescription)
+        : null;
+      const saved = await prisma.resume.update({
+        where: { id: resume.id },
+        data: ({
+          status: "ANALYZED",
+          atsScore: analysis.score,
+          analysisData: {
+            breakdown: analysis.breakdown,
+            sections: analysis.sections,
+            skills: analysis.skills,
+            warnings: analysis.warnings,
+            recommendations: analysis.recommendations,
+            extractedText: analysis.extractedText,
+            jobDescription: jobDescription || null,
+            jdMatch,
+          },
+          scoringVersion: analysis.scoringVersion,
+          analyzedAt: new Date(),
+        } as any),
+        select: { id: true, fileName: true, status: true, atsScore: true, analyzedAt: true, scoringVersion: true, analysisData: true } as any,
+      } as any);
+      res.json({ message: "Resume analyzed", resume: saved, analysis: { ...analysis, extractedText: undefined }, jdMatch });
+    } catch (error) {
+      await prisma.resume.update({ where: { id: resume.id }, data: { status: "FAILED" } });
+      const message = error instanceof Error ? error.message : "Resume analysis failed.";
+      res.status(422).json({ message });
+    }
+  } catch (error) {
+    console.error("POST /students/profile/resume/analyze", error);
+    res.status(500).json({ message: "Unable to analyze resume" });
+  }
+});
+
+router.get("/profile/resume/analysis", async (req: Request, res: Response) => {
+  try {
+    const studentId = await getStudentId(req.user!.id);
+    if (!studentId) {
+      res.status(404).json({ message: "Student profile not found" });
+      return;
+    }
+    const resume = await prisma.resume.findFirst({
+      where: { studentId }, orderBy: { uploadedAt: "desc" },
+      select: { id: true, fileName: true, status: true, atsScore: true, analyzedAt: true, scoringVersion: true, analysisData: true } as any,
+    } as any);
+    if (!resume) {
+      res.status(404).json({ message: "No resume found" });
+      return;
+    }
+    res.json({ resume });
+  } catch (error) {
+    console.error("GET /students/profile/resume/analysis", error);
+    res.status(500).json({ message: "Unable to load resume analysis" });
+  }
+});
 
 /* =========================================================
    PREFERENCES

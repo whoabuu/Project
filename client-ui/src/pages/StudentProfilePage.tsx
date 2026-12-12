@@ -14,6 +14,7 @@ import {
   savePreferences,
   saveProjects,
   saveResume,
+  analyzeResume,
   saveSkills,
   saveSocialLinks,
   type AchievementData,
@@ -357,6 +358,17 @@ export default function StudentProfilePage() {
       fileName: string;
     } | null>(null);
 
+  const [resumeAnalysis, setResumeAnalysis] = useState<{
+    score: number;
+    breakdown?: Record<string, number>;
+    warnings?: string[];
+    recommendations?: string[];
+    jdMatch?: { score: number; matchedSkills: string[]; missingSkills: string[]; requirementsDetected: number; warning?: string | null } | null;
+  } | null>(null);
+  const [jobDescription, setJobDescription] = useState("");
+  const [analyzingResume, setAnalyzingResume] = useState(false);
+  const [resumeAnalysisError, setResumeAnalysisError] = useState<string | null>(null);
+
   const [preferences, setPreferences] =
     useState<PlacementPreferenceData>(
       emptyPreferences()
@@ -373,6 +385,25 @@ export default function StudentProfilePage() {
       try {
         const profile =
           await getStudentProfile();
+
+        // Restore the saved ATS feedback when the student revisits this page.
+        try {
+          const savedAnalysis = await (await import("../services/student.service")).getResumeAnalysis();
+          const savedResume = savedAnalysis?.resume;
+          const data = savedResume?.analysisData;
+          if (savedResume?.atsScore != null) {
+            setResumeAnalysis({
+              score: Number(savedResume.atsScore),
+              breakdown: data?.breakdown ?? undefined,
+              warnings: data?.warnings ?? [],
+              recommendations: data?.recommendations ?? [],
+              jdMatch: data?.jdMatch ?? null,
+            });
+            if (typeof data?.jobDescription === "string") setJobDescription(data.jobDescription);
+          }
+        } catch {
+          // No saved resume analysis yet is a normal first-use state.
+        }
 
         if (!mounted || !profile) {
           return;
@@ -1217,51 +1248,90 @@ export default function StudentProfilePage() {
      RESUME
      ======================================================= */
 
-  function handleResume(
-    file: File
-  ) {
-    if (
-      file.type !==
-        "application/pdf" &&
-      !file.name
-        .toLowerCase()
-        .endsWith(".pdf")
-    ) {
-      showError(
-        "Only PDF resumes are supported."
-      );
+  async function handleResumeAnalysis() {
+    if (!resume) {
+      const message = "Choose a PDF resume before starting the analysis.";
+      setResumeAnalysisError(message);
+      showError(message);
       return;
     }
 
-    if (
-      file.size >
-      5 * 1024 * 1024
-    ) {
-      showError(
-        "Resume must be smaller than 5 MB."
-      );
-      return;
-    }
+    setAnalyzingResume(true);
+    setResumeAnalysisError(null);
 
-    const reader =
-      new FileReader();
+    try {
+      await saveResume({
+        fileUrl: resume.fileUrl,
+        fileName: resume.fileName,
+        status: "UPLOADED",
+      });
 
-    reader.onload = () => {
-      if (
-        typeof reader.result ===
-        "string"
-      ) {
-        setResume({
-          fileUrl:
-            reader.result,
-          fileName:
-            file.name,
-        });
-
-        showSuccess(
-          "Resume selected. Click Save & Continue to save it."
-        );
+      const result = await analyzeResume(jobDescription);
+      if (!result?.analysis || typeof result.analysis.score !== "number") {
+        throw new Error("The server did not return an ATS score. Check the backend logs.");
       }
+
+      setResumeAnalysis({
+        ...result.analysis,
+        jdMatch: result.jdMatch ?? result.analysis.jdMatch ?? null,
+      });
+      showSuccess("Resume analyzed successfully.");
+    } catch (error: unknown) {
+      const responseMessage =
+        typeof error === "object" && error !== null && "response" in error
+          ? (error as { response?: { data?: { message?: string } } }).response?.data?.message
+          : undefined;
+      const message = responseMessage || (error instanceof Error ? error.message : "Resume analysis failed. Check the PDF and try again.");
+      setResumeAnalysisError(message);
+      showError(message);
+    } finally {
+      setAnalyzingResume(false);
+    }
+  }
+
+  function handleResume(file: File) {
+    setResumeAnalysisError(null);
+
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!isPdf) {
+      const message = "Only PDF resumes are supported.";
+      setResumeAnalysisError(message);
+      showError(message);
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      const message = "Resume must be smaller than 5 MB.";
+      setResumeAnalysisError(message);
+      showError(message);
+      return;
+    }
+
+    if (file.size === 0) {
+      const message = "The selected PDF is empty. Choose another file.";
+      setResumeAnalysisError(message);
+      showError(message);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        const message = "Could not read the selected PDF. Try again.";
+        setResumeAnalysisError(message);
+        showError(message);
+        return;
+      }
+
+      setResume({ fileUrl: reader.result, fileName: file.name });
+      setResumeAnalysis(null);
+      showSuccess("PDF selected. Click Save & Analyze ATS Score.");
+    };
+
+    reader.onerror = () => {
+      const message = "Failed to read the PDF from your computer.";
+      setResumeAnalysisError(message);
+      showError(message);
     };
 
     reader.readAsDataURL(file);
@@ -1271,8 +1341,7 @@ export default function StudentProfilePage() {
      CURRENT STEP CONTENT
      ======================================================= */
 
-  const stepContent =
-    useMemo(() => {
+  const stepContent = (() => {
       switch (step) {
         case 0:
           return (
@@ -1422,9 +1491,13 @@ export default function StudentProfilePage() {
           return (
             <ResumeStep
               resume={resume}
-              onUpload={
-                handleResume
-              }
+              onUpload={handleResume}
+              onAnalyze={handleResumeAnalysis}
+              analysis={resumeAnalysis}
+              analyzing={analyzingResume}
+              jobDescription={jobDescription}
+              onJobDescriptionChange={setJobDescription}
+              analysisError={resumeAnalysisError}
             />
           );
 
@@ -1443,20 +1516,7 @@ export default function StudentProfilePage() {
         default:
           return null;
       }
-    }, [
-      step,
-      personal,
-      addresses,
-      education,
-      skills,
-      projects,
-      experience,
-      certifications,
-      achievements,
-      socialLinks,
-      resume,
-      preferences,
-    ]);
+  })();
 
   /* =======================================================
      LOADING
